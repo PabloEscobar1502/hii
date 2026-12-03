@@ -51,6 +51,7 @@
       expectedQuestions: null,
       pagesVisited: [],
       notes: [],
+      debugLogs: [],
       answerMap: {}, // { [questionNumber]: string[] }
       answerTextMap: {}, // { [norm(questionText)]: string[] }
       applyStats: { applied: 0, skippedCorrect: 0, unmatched: [] }
@@ -99,6 +100,17 @@
       if (raw) return typeof raw === 'string' ? JSON.parse(raw) : raw;
     } catch (_) {}
     return {};
+  }
+
+  function addDebug(state, msg) {
+    const ts = new Date().toISOString().slice(11, 23);
+    const line = `[${ts}] ${msg}`;
+    console.log('[QuizAI]', line);
+    if (state) {
+      if (!Array.isArray(state.debugLogs)) state.debugLogs = [];
+      state.debugLogs.push(line);
+      if (state.debugLogs.length > 200) state.debugLogs = state.debugLogs.slice(-200);
+    }
   }
 
   function clearState() {
@@ -444,6 +456,11 @@
               const shouldCheck = matchedInputs.includes(inp);
               if (Boolean(inp.checked) !== shouldCheck) {
                 inp.click();
+                if (Boolean(inp.checked) !== shouldCheck) {
+                  inp.checked = shouldCheck;
+                  inp.dispatchEvent(new Event('input', { bubbles: true }));
+                  inp.dispatchEvent(new Event('change', { bubbles: true }));
+                }
                 changed = true;
               }
             }
@@ -455,6 +472,11 @@
               state.applyStats.skippedCorrect += 1;
             } else {
               targetInp.click();
+              if (!targetInp.checked) {
+                targetInp.checked = true;
+                targetInp.dispatchEvent(new Event('input', { bubbles: true }));
+                targetInp.dispatchEvent(new Event('change', { bubbles: true }));
+              }
               state.applyStats.applied += 1;
             }
           }
@@ -701,6 +723,7 @@
           <button class="btn verify" id="verifyBtn">Verify Mode</button>
           <button class="btn accent" id="applyBtn">Apply Answers</button>
           <button class="btn" id="autoHideBtn">Auto-Hide: OFF</button>
+          <button class="btn" id="copyDbgBtn">Copy Debug</button>
         </div>
         <textarea id="pasteBox" placeholder="Paste AI JSON answers here (supports large 50-60+ question JSONs)..."></textarea>
       </div>
@@ -722,6 +745,7 @@
   const verifyBtn = shadow.getElementById('verifyBtn');
   const applyBtn = shadow.getElementById('applyBtn');
   const autoHideBtn = shadow.getElementById('autoHideBtn');
+  const copyDbgBtn = shadow.getElementById('copyDbgBtn');
   const pasteBox = shadow.getElementById('pasteBox');
   const closeBtn = shadow.getElementById('closeBtn');
 
@@ -752,7 +776,8 @@
       ? `\nApplied: ${state.applyStats.applied} | Already OK: ${state.applyStats.skippedCorrect}` +
         (state.applyStats.unmatched.length ? ` | Unmatched Qs: ${state.applyStats.unmatched.join(', ')}` : '')
       : '';
-    statsEl.textContent = `Collected: ${rep.totalCollected}${expStr} | Dupes: ${rep.duplicatesSkipped}\n${missStr}${applyStr}`;
+    const lastDbg = state.debugLogs && state.debugLogs.length ? `\nLog: ${state.debugLogs[state.debugLogs.length - 1]}` : '';
+    statsEl.textContent = `Collected: ${rep.totalCollected}${expStr} | Dupes: ${rep.duplicatesSkipped}\n${missStr}${applyStr}${lastDbg}`;
     statsEl.classList.toggle('warn', rep.missingQuestionNumbers.length > 0 || state.applyStats.unmatched.length > 0);
     scanBtn.disabled = active;
     hideScanBtn.disabled = active;
@@ -799,53 +824,186 @@
     }
   }
 
-  async function navigateWithoutFlash(targetEl) {
+  function getTargetPageNumber(targetEl) {
+    if (!targetEl) return null;
+    const attr = targetEl.getAttribute('data-quiz-page');
+    if (attr != null && attr !== '') {
+      const n = parseInt(attr, 10);
+      if (!Number.isNaN(n)) return n;
+    }
+    if (targetEl.href) {
+      try {
+        const p = parseInt(new URL(targetEl.href, location.href).searchParams.get('page') || '', 10);
+        if (!Number.isNaN(p)) return p;
+      } catch (_) {}
+    }
+    const cur = parseInt(new URLSearchParams(location.search).get('page') || '0', 10);
+    return Number.isNaN(cur) ? 1 : cur + 1;
+  }
+
+  async function saveApplyForm(docs, targetPage, state) {
+    for (const doc of docs) {
+      const form = doc.querySelector('#responseform');
+      if (!form) continue;
+      const fd = new FormData(form);
+      // Never trigger quiz finish/submit; only save current page answers and move to targetPage.
+      fd.delete('finishattempt');
+      fd.delete('next');
+      if (targetPage != null) {
+        fd.set('nextpage', String(targetPage));
+      }
+      const moodleNext = doc.querySelector('input.mod_quiz-next-nav[name="next"], button.mod_quiz-next-nav[name="next"]');
+      if (moodleNext && targetPage != null) {
+        const label = (moodleNext.value || moodleNext.textContent || '').trim();
+        if (/^next\b/i.test(label) && !BLOCKED_NAV_RE.test(label)) {
+          fd.set('next', label);
+        }
+      }
+      const action = form.getAttribute('action') || location.href;
+      const method = (form.getAttribute('method') || 'POST').toUpperCase();
+      addDebug(state, `POST ${action} (nextpage=${targetPage}, next=${fd.get('next') || 'none'})`);
+      const resp = await fetch(action, {
+        method,
+        body: fd,
+        credentials: 'same-origin'
+      });
+      return resp;
+    }
+    addDebug(state, 'WARN: #responseform not found on page');
+    return null;
+  }
+
+  function swapPageDom(nextDoc, nextUrl, state) {
+    const nextMain = nextDoc.querySelector('#region-main, [role="main"], #page-content');
+    const curMain = document.querySelector('#region-main, [role="main"], #page-content');
+    if (!nextMain || !curMain) {
+      addDebug(state, `ERR: swapPageDom missing container (nextMain=${Boolean(nextMain)}, curMain=${Boolean(curMain)})`);
+      return false;
+    }
+    if (nextUrl && nextUrl !== location.href) {
+      history.pushState({}, '', nextUrl);
+    }
+    if (nextDoc.title) document.title = nextDoc.title;
+    curMain.replaceWith(document.importNode(nextMain, true));
+    const nextNav = nextDoc.querySelector('#mod_quiz_navblock, .block_quiz_navblock');
+    const curNav = document.querySelector('#mod_quiz_navblock, .block_quiz_navblock');
+    if (nextNav && curNav) {
+      curNav.replaceWith(document.importNode(nextNav, true));
+    }
+    return true;
+  }
+
+  function fallbackNativeNavigate(targetEl, opts, state) {
+    if (opts.saveForm) {
+      const form = document.querySelector('#responseform');
+      if (form) {
+        const targetPage = targetEl ? getTargetPageNumber(targetEl) : parseInt(new URLSearchParams(location.search).get('page') || '0', 10);
+        let np = form.querySelector('input[name="nextpage"]');
+        if (!np) {
+          np = document.createElement('input');
+          np.type = 'hidden';
+          np.name = 'nextpage';
+          form.appendChild(np);
+        }
+        np.value = String(targetPage);
+        addDebug(state, `Fallback native form.submit() -> nextpage=${targetPage}`);
+        saveState(state);
+        form.submit();
+        return true;
+      }
+    }
+    if (targetEl) {
+      addDebug(state, `Fallback native targetEl.click()`);
+      saveState(state);
+      targetEl.click();
+      return true;
+    }
+    return false;
+  }
+
+  async function navigateWithoutFlash(targetEl, opts = {}) {
     if (stopRequested) return;
     const cur = loadState();
     if (cur.mode === 'idle' || cur.paused) return;
 
     try {
-      let resp;
-      if (targetEl.tagName === 'A' && targetEl.href) {
-        resp = await fetch(targetEl.href, { credentials: 'same-origin' });
-      } else {
-        const form = targetEl.closest('form');
-        if (!form) { targetEl.click(); return; }
-        const fd = new FormData(form);
-        if (targetEl.name) fd.set(targetEl.name, targetEl.value || 'Next page');
-        resp = await fetch(form.getAttribute('action') || location.href, {
-          method: (form.getAttribute('method') || 'POST').toUpperCase(),
-          body: fd,
-          credentials: 'same-origin'
-        });
+      let resp = null;
+      let targetPage = null;
+      if (opts.saveForm) {
+        targetPage = targetEl ? getTargetPageNumber(targetEl) : parseInt(new URLSearchParams(location.search).get('page') || '0', 10);
+        resp = await saveApplyForm(opts.docs || getAccessibleDocs(), targetPage, cur);
+        if (resp && resp.ok && targetEl && targetEl.tagName === 'A' && targetEl.href && !opts.finishAfterSave) {
+          const landedPage = parseInt(new URL(resp.url, location.href).searchParams.get('page') || '0', 10);
+          if (landedPage !== targetPage) {
+            addDebug(cur, `POST saved (landed page=${landedPage}), following GET ${targetEl.href}`);
+            resp = await fetch(targetEl.href, { credentials: 'same-origin' });
+          }
+        }
       }
 
-      if (!resp || !resp.ok) { targetEl.click(); return; }
+      if (!resp) {
+        if (!targetEl) {
+          finishRun(cur, 'Navigation stopped: no form or next link found.');
+          return;
+        }
+        if (targetEl.tagName === 'A' && targetEl.href) {
+          addDebug(cur, `GET ${targetEl.href}`);
+          resp = await fetch(targetEl.href, { credentials: 'same-origin' });
+        } else {
+          const form = targetEl.closest('form');
+          if (!form) { fallbackNativeNavigate(targetEl, opts, cur); return; }
+          const fd = new FormData(form);
+          if (targetEl.name) fd.set(targetEl.name, targetEl.value || 'Next page');
+          const action = form.getAttribute('action') || location.href;
+          addDebug(cur, `POST ${action} via ${targetEl.name || 'button'}`);
+          resp = await fetch(action, {
+            method: (form.getAttribute('method') || 'POST').toUpperCase(),
+            body: fd,
+            credentials: 'same-origin'
+          });
+        }
+      }
+
+      addDebug(cur, `Response status=${resp ? resp.status : 'null'} url=${resp ? resp.url : 'none'}`);
+      if (!resp || !resp.ok) {
+        saveState(cur);
+        if (!fallbackNativeNavigate(targetEl, opts, cur)) {
+          finishRun(cur, `Navigation failed (HTTP ${resp ? resp.status : 'unknown'}).`);
+        }
+        return;
+      }
+
       const html = await resp.text();
       const nextDoc = new DOMParser().parseFromString(html, 'text/html');
-      const nextMain = nextDoc.querySelector('#region-main, [role="main"]');
-      const curMain = document.querySelector('#region-main, [role="main"]');
-      if (!nextMain || !curMain) { targetEl.click(); return; }
 
       if (stopRequested) return;
       const latest = loadState();
       if (latest.mode === 'idle' || latest.paused) return;
+      latest.debugLogs = cur.debugLogs;
 
-      if (resp.url && resp.url !== location.href) {
-        history.pushState({}, '', resp.url);
+      if (!swapPageDom(nextDoc, resp.url, latest)) {
+        saveState(latest);
+        if (!fallbackNativeNavigate(targetEl, opts, latest)) {
+          finishRun(latest, 'DOM swap failed and no fallback navigation available.');
+        }
+        return;
       }
-      if (nextDoc.title) document.title = nextDoc.title;
 
-      curMain.replaceWith(document.importNode(nextMain, true));
-      const nextNav = nextDoc.querySelector('#mod_quiz_navblock');
-      const curNav = document.querySelector('#mod_quiz_navblock');
-      if (nextNav && curNav) {
-        curNav.replaceWith(document.importNode(nextNav, true));
+      saveState(latest);
+
+      if (opts.finishAfterSave) {
+        const rep = computeReport(latest);
+        finishRun(latest, rep.missingQuestionNumbers.length ? 'No further safe pagination links; remaining questions may be locked.' : null);
+        return;
       }
 
       runStep();
-    } catch (_) {
-      if (!stopRequested) targetEl.click();
+    } catch (err) {
+      addDebug(cur, `ERR navigateWithoutFlash: ${err && err.message ? err.message : String(err)}`);
+      saveState(cur);
+      if (!stopRequested && !fallbackNativeNavigate(targetEl, opts, cur)) {
+        finishRun(cur, `Navigation error: ${err && err.message ? err.message : String(err)}`);
+      }
     }
   }
 
@@ -854,9 +1012,16 @@
     const state = loadState();
     if (state.mode === 'idle' || state.paused) return;
 
+    const curPage = new URLSearchParams(location.search).get('page') ?? '0';
+    addDebug(state, `runStep mode=${state.mode} page=${curPage}`);
     renderUI(state);
     const docs = extractCurrentPageQuestions(state, state.mode === 'verify');
-    if (state.mode === 'apply') applyAnswersOnCurrentPage(state, docs);
+    if (state.mode === 'apply') {
+      const before = `${state.applyStats.applied}/${state.applyStats.skippedCorrect}/${state.applyStats.unmatched.length}`;
+      applyAnswersOnCurrentPage(state, docs);
+      const after = `${state.applyStats.applied}/${state.applyStats.skippedCorrect}/${state.applyStats.unmatched.length}`;
+      addDebug(state, `apply page=${curPage} stats(A/OK/U): ${before} -> ${after}`);
+    }
 
     if (state.mode === 'scan' || state.mode === 'verify') {
       saveLastScanMap(state.questions);
@@ -875,12 +1040,21 @@
 
     const nextLink = findNextSafeLink(docs);
     if (!nextLink) {
+      if (state.mode === 'apply') {
+        // Save the final page's answers to Moodle's server without finishing the attempt.
+        navTimer = setTimeout(() => {
+          navigateWithoutFlash(null, { saveForm: true, docs, finishAfterSave: true });
+        }, NAV_DELAY_MS);
+        return;
+      }
       const rep = computeReport(state);
       finishRun(state, rep.missingQuestionNumbers.length ? 'No further safe pagination links; remaining questions may be locked.' : null);
       return;
     }
 
-    navTimer = setTimeout(() => { navigateWithoutFlash(nextLink); }, NAV_DELAY_MS);
+    navTimer = setTimeout(() => {
+      navigateWithoutFlash(nextLink, { saveForm: state.mode === 'apply', docs });
+    }, NAV_DELAY_MS);
   }
 
   function startMode(mode, extra = {}) {
@@ -966,6 +1140,20 @@
   copyAiBtn.addEventListener('click', () => {
     const payload = buildExportPayload(loadState());
     copyToClipboard(buildAiPrompt(payload, false), copyAiBtn, 'Copied AI Prompt!');
+  });
+
+  copyDbgBtn.addEventListener('click', () => {
+    const s = loadState();
+    const dbg = [
+      `url=${location.href}`,
+      `mode=${s.mode} paused=${s.paused} completed=${s.completed}`,
+      `questions=${s.questions.length} pagesVisited=${JSON.stringify(s.pagesVisited)}`,
+      `applyStats=${JSON.stringify(s.applyStats)}`,
+      `notes=${JSON.stringify(s.notes)}`,
+      '--- logs ---',
+      ...(s.debugLogs || [])
+    ].join('\n');
+    copyToClipboard(dbg, copyDbgBtn, 'Debug Copied!');
   });
 
   const MIN_KEY = 'pa_quiz_ai_minimized';
