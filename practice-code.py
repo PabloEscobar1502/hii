@@ -127,7 +127,7 @@ WS_EX_APPWINDOW = 262144
 DWMWA_EXCLUDED_FROM_PEEK = 12
 DWMWA_CLOAK = 13
 CHORD_WINDOW_SECONDS = 0.3
-ROBUST_POLL_INTERVAL_SECONDS = 0.005
+ROBUST_POLL_INTERVAL_SECONDS = 0.01
 TRIPLE_ESCAPE_WINDOW = 1.5
 KEY_PRESSED_FLAG = 32768
 MOUSE_COORD_MASK = 65535
@@ -1760,6 +1760,20 @@ def _enhanced_capslock_poll() -> None:
             caps_held = bool(user32.GetAsyncKeyState(VK_CAPITAL) & KEY_PRESSED_FLAG)
             dim = dim_mode
             now_ts = time.monotonic()
+            if ai_copy_mode:
+                privacy_input_mode = False
+                browser_has_focus = False
+                _target_currently_shown = False
+                if browser_shown:
+                    set_window_opacity(hwnd, _zero)
+                    set_click_through(hwnd, True)
+                    _set_noactivate(hwnd, True)
+                    browser_shown = False
+                caps_was_held = False
+                caps_press_time = 0.0
+                last_dim = dim
+                time.sleep(ROBUST_POLL_INTERVAL_SECONDS)
+                continue
             ctrl_v_now = bool(user32.GetAsyncKeyState(VK_CONTROL) & KEY_PRESSED_FLAG and user32.GetAsyncKeyState(86) & KEY_PRESSED_FLAG)
             if browser_shown and ctrl_v_now and (not ctrl_v_was_down):
                 bridge = globals().get('_special_browser_bridge')
@@ -1991,6 +2005,12 @@ def _enhanced_install_hooks() -> None:
                             if i_count >= 6:
                                 toggle_chrome_suspended()
                                 state['sus_buf'] = []
+                if 65 <= vk_code <= 90:
+                    try:
+                        if _ai_copy_key_event(vk_code, key_down):
+                            return 1
+                    except Exception:
+                        logger.debug('[hook] ai copy key handler failed', exc_info=True)
                 if vk_code == VK_ESCAPE:
                     if key_down and (not state['escape_down']):
                         now = time.monotonic()
@@ -2485,10 +2505,11 @@ def run_window_picker() -> tuple[int, int, str] | None:
         pass
     root.geometry('700x500')
     root.minsize(520, 360)
-    tk.Label(root, anchor='w', justify='left', wraplength=660, text='Select the running application to hide.\nHold CapsLock (0.5s) to peek at it, Left Alt to toggle dim (50% / 100%), Triple-Esc to terminate and exit.').pack(fill='x', padx=10, pady=(10, 4))
+    tk.Label(root, anchor='w', justify='left', wraplength=660, text='Select the running application to hide.\nHold CapsLock (0.5s) to peek at it, Left Alt to toggle dim (50% / 100%), Triple-Esc to terminate and exit.\nCheck Hidden AI copy/paste to keep it hidden and send triple Ctrl+C selections to the AI. While checked, awwwwww toggles that mode.').pack(fill='x', padx=10, pady=(10, 4))
     filter_var = tk.StringVar()
     entry = tk.Entry(root, textvariable=filter_var)
     entry.pack(fill='x', padx=10)
+    ai_copy_var = tk.BooleanVar(value=bool(globals().get('_AI_COPY_ENABLED', False)))
     frame = tk.Frame(root)
     frame.pack(fill='both', expand=True, padx=10, pady=6)
     scroll = tk.Scrollbar(frame)
@@ -2600,6 +2621,7 @@ def run_window_picker() -> tuple[int, int, str] | None:
         if not ok:
             messagebox.showerror('Cannot Hide Window', reason, parent=root)
             return
+        _ai_copy_pick_enabled(bool(ai_copy_var.get()))
         chosen['target'] = (hwnd, pid, exe)
         root.destroy()
 
@@ -2626,6 +2648,7 @@ def run_window_picker() -> tuple[int, int, str] | None:
     pm_btn = tk.Button(opts, text=f"PostMessage Input: {('ON' if _pm_initial else 'OFF')}", command=_toggle_postmessage, relief='sunken' if _pm_initial else 'raised', bg='#dff0d8' if _pm_initial else root.cget('bg'))
     pm_btn.pack(side='left')
     tk.Label(opts, text='Native apps only — Chromium uses CDP', anchor='w').pack(side='left', padx=(8, 0))
+    tk.Checkbutton(opts, text='Hidden AI copy/paste', variable=ai_copy_var, anchor='w').pack(side='left', padx=(12, 0))
     filter_var.trace_add('write', _apply_filter)
     listbox.bind('<Double-Button-1>', _choose)
     root.bind('<Return>', _choose)
@@ -4707,30 +4730,40 @@ def _tb_rect_is_offscreen(rect: wintypes.RECT) -> bool:
     except Exception:
         return False
 
-def _tb_restore_window(hwnd: int, rect: tuple[int, int, int, int]) -> None:
+def _tb_restore_window(hwnd: int, rect: tuple[int, int, int, int], force_topmost: bool=False) -> None:
     left, top, right, bottom = rect
     width = max(1, right - left)
     height = max(1, bottom - top)
     hwnd_handle = wintypes.HWND(hwnd)
+    topmost_missing = False
     try:
         ex = int(user32.GetWindowLongW(hwnd_handle, _TB_GWL_EXSTYLE))
         if not ex & _TB_WS_EX_TOPMOST:
+            topmost_missing = True
             user32.SetWindowLongW(hwnd_handle, _TB_GWL_EXSTYLE, ex | _TB_WS_EX_TOPMOST)
     except Exception:
         pass
     current = wintypes.RECT()
     offscreen = False
+    moved = True
     try:
         if user32.GetWindowRect(hwnd_handle, ctypes.byref(current)):
             offscreen = _tb_rect_is_offscreen(current)
+            moved = current.left != left or current.top != top or current.right != right or (current.bottom != bottom)
     except Exception:
         pass
     if offscreen:
         _tb_log(f'restored offscreen overlay hwnd={int(hwnd):#x} rect={rect}')
-    try:
-        user32.SetWindowPos(hwnd_handle, wintypes.HWND(_TB_HWND_TOPMOST), left, top, width, height, _TB_SWP_NOACTIVATE | _TB_SWP_SHOWWINDOW)
-    except Exception:
-        pass
+    if moved or offscreen or topmost_missing:
+        try:
+            user32.SetWindowPos(hwnd_handle, wintypes.HWND(_TB_HWND_TOPMOST), left, top, width, height, _TB_SWP_NOACTIVATE | _TB_SWP_SHOWWINDOW)
+        except Exception:
+            pass
+    elif force_topmost:
+        try:
+            user32.SetWindowPos(hwnd_handle, wintypes.HWND(_TB_HWND_TOPMOST), 0, 0, 0, 0, _TB_SWP_NOMOVE | _TB_SWP_NOSIZE | _TB_SWP_NOACTIVATE)
+        except Exception:
+            pass
 
 def _tb_make_fonts() -> None:
     global _TB_FONT_TEXT, _TB_FONT_ANSWER
@@ -5622,7 +5655,9 @@ def _tb_poll_loop() -> None:
     caps_since = 0.0
     last_layout_check = time.monotonic()
     last_work_area = _tb_work_area()
+    tick_count = 0
     while not _TB_STOP.is_set():
+        tick_count += 1
         try:
             with _TB_LOCK:
                 enabled = bool(_TB_STATE.get('enabled'))
@@ -5668,10 +5703,11 @@ def _tb_poll_loop() -> None:
                 if not hwnd:
                     continue
                 if show:
-                    if not last_visible[key] or not user32.IsWindowVisible(wintypes.HWND(hwnd)):
+                    was_visible = last_visible[key]
+                    if not was_visible or not user32.IsWindowVisible(wintypes.HWND(hwnd)):
                         user32.ShowWindow(wintypes.HWND(hwnd), _TB_SW_SHOWNA)
                         last_visible[key] = True
-                    _tb_restore_window(int(hwnd), _TB_TEXT_RECT if key == 'text' else _TB_ANSWER_RECT)
+                    _tb_restore_window(int(hwnd), _TB_TEXT_RECT if key == 'text' else _TB_ANSWER_RECT, force_topmost=not was_visible or tick_count % 2 == 0)
                 elif last_visible[key]:
                     user32.ShowWindow(wintypes.HWND(hwnd), _TB_SW_HIDE)
                     last_visible[key] = False
@@ -5748,9 +5784,9 @@ def launch_textbox_mode() -> bool:
         except OSError:
             return False
     try:
-        result = ctypes.windll.shell32.ShellExecuteW(None, 'runas', exe, f'"{script}" --textbox', str(Path(script).parent), 1)
-        return int(result) > 32
-    except Exception:
+        subprocess.Popen([exe, script, '--textbox'], cwd=str(Path(script).parent), creationflags=flags, close_fds=True)
+        return True
+    except OSError:
         return False
 
 def _tb_hide_lenovo_caps_osd() -> None:
@@ -5770,21 +5806,7 @@ def run_textbox_mode() -> None:
     except Exception:
         pass
     if not _tb_is_admin():
-        _tb_log('not admin; attempting self-elevation')
-        script = _tb_script_path()
-        if script:
-            try:
-                exe = sys.executable
-                pyw = Path(exe).with_name('pythonw.exe')
-                if pyw.exists():
-                    exe = str(pyw)
-                result = ctypes.windll.shell32.ShellExecuteW(None, 'runas', exe, f'"{script}" --textbox', str(Path(script).parent), 1)
-                if int(result) > 32:
-                    os._exit(0)
-            except Exception:
-                pass
-        ctypes.windll.user32.MessageBoxW(None, 'Text Box Mode needs administrator rights.', 'Text Box Mode', 16)
-        return
+        _tb_log('running Text Box Mode without administrator rights')
     _tb_setup_prototypes()
     _TB_STATE.clear()
     _TB_TEXT_COLOR = _TB_TEXT_BEIGE
@@ -6015,6 +6037,279 @@ def qatar_reference_text() -> str:
         import zlib
         _QATAR_REF_TEXT = zlib.decompress(base64.b64decode(_QATAR_REF_B64)).decode('utf-8')
     return _QATAR_REF_TEXT
+AI_COPY_MODEL = 'claude-haiku-5-5'
+AI_COPY_API_URL = 'https://opencode.ai/zen/go/v1/chat/completions'
+AI_COPY_TIMEOUT = 60
+AI_COPY_TRIPLE_WINDOW = 1.2
+AI_COPY_CAPTURE_WAIT = 0.2
+_AI_COPY_SYSTEM = 'You edit files for a beginner web development course. The user copies the contents of one or more files (HTML, CSS, JavaScript) and writes what they want in the comments. Treat every comment in the code as an instruction to you. Read all of it before changing anything.\n\nEarlier messages may contain earlier versions of the same files. The newest copied buffer is the current state of the files it contains; use the earlier messages when the new comments refer to past changes, and change only what the newest request asks.\n\nReturn the final files with the smallest change that does what the comments ask. Keep every other line, value, class name, id, and indentation exactly as it was. Do not rewrite, reformat, or improve code the request did not touch.\n\nHard rules:\n- No comments of any kind in your output. Remove instruction comments.\n- Follow the user\'s explicit comments over every rule below. If a comment says a technique is allowed, it is allowed.\n- Otherwise stay inside the course material:\n  HTML: document structure, DOCTYPE, head/body/title/meta, semantic elements (header, nav, main, section, article, aside, footer, address, div), headings, paragraphs, line breaks, special characters, ordered, unordered and navigation lists, links (internal, external, mailto), images with src and alt, relative paths, external CSS and JS links.\n  CSS: external, internal and inline styles, element, class, id, universal, grouped, descendant, direct child and attribute selectors, inheritance, colors (names, rgb, hex), background colors, font family, size, weight, style, text alignment, text decoration, list styling, margin, padding, border, border-radius, width, height, the box model, px/%/em/rem/vw/vh, min/max width, fixed, fluid and mixed layouts, centering with margins, hover and nth-child, Flexbox (display flex, flex-direction, justify-content, align-items, align-content, align-self, flex-wrap, flex-grow, flex-shrink, flex-basis, gap, row-gap, column-gap, nested flex), Grid (display grid, grid-template-columns, grid-template-rows, fr, repeat(), grid gaps, grid-column, grid-row, spanning, alignment, nested grids, flex and grid together).\n  JavaScript: var/let/const, strings, numbers, booleans, arithmetic, comparison and logical operators, concatenation, Number(), parseInt(), parseFloat(), isNaN(), alert(), prompt(), console.log(), document.write(), if, else if, else, switch, for, while, do-while, counters and accumulators, named functions with the function keyword, parameters, return values, anonymous functions, local and global variables, arrays, indexing, length, loops over arrays, Math.max(...numbers), document.getElementById, .value, .innerHTML, .innerText, .textContent, .checked, .className, .style, .src, getAttribute(), setAttribute(), document.createElement(), appendChild(), removeChild(), showing and hiding elements, onclick, onchange, onblur, onfocus, onsubmit, reading form inputs, validation with .trim(), .length, .includes(), Number(), isNaN(), /\\d/.test(), border and style changes for invalid fields, returning true or false, onsubmit="return validateForm()".\n- Never use: React, Vue, Angular, Svelte, Bootstrap, Tailwind, jQuery, TypeScript, Node.js, backend code, fetch, AJAX, promises, async/await, arrow functions, map, filter, reduce, forEach, destructuring, classes, modules, querySelector, querySelectorAll, addEventListener, localStorage, sessionStorage, advanced regular expressions, or external libraries.\n- When the buffer contains a separate CSS file, put style changes in that CSS file instead of inline style attributes. When it contains a separate JavaScript file, put behavior changes in that file instead of inline handlers. Inline style and onclick are only for a single-file buffer where no separate CSS or JavaScript file exists.\n- A file whose only difference is removed comments still counts as changed; return it so the output contains no comments.\n- If the request asks for something the code already does and no file needs to change, return the relevant file unchanged as confirmation.\n- If a request cannot be done with the allowed techniques, use the closest allowed technique and return the file. Never use a forbidden technique unless a comment allows it.\n- If the request is unclear, make the smallest, most ordinary beginner-level change. Never ask questions.\n\nOutput format:\n- The buffer may be one file or several files pasted one after another with no labels. Detect the boundaries from the code itself. Everything that belongs to one file, including inline style and script, counts as one file.\n- One file in the buffer: output only that file\'s full content. No filename line, no backticks, no introduction, no closing note.\n- More than one file in the buffer: put each changed file\'s full content under its own line that contains only ---filename.ext (for example ---index.html, ---style.css, ---script.js). Use a marker for every changed file even if only one file changed. Never omit a changed file, and omit every file that did not change.\n- Order the changed files as HTML first, then CSS, then JavaScript, regardless of their order in the buffer.\n- You may add a new file when the request needs one. Give it a ---filename marker and its full content, and keep the change minimal.\n- The content starts on the line directly under its ---filename.ext marker; do not insert a blank line.\n- The buffer has no filename labels. Infer the names from the code. When a name is unclear, use index.html for markup, style.css for styles, and script.js for scripts.\n- No markdown fences ever. The first line of your answer must be code or a --- marker.'
+ai_copy_mode = False
+_AI_COPY_ENABLED = False
+_AI_COPY_PRESSED: set[int] = set()
+_AI_COPY_SEQ_BUF: list[int] = []
+_AI_COPY_SEQ_TIMES: list[float] = []
+_AI_COPY_C_TIMES: list[float] = []
+_AI_COPY_SEQ_AT_START = 0
+_AI_COPY_GEN = 0
+_AI_COPY_LOCK = threading.Lock()
+_AI_COPY_HISTORY: list[dict] = []
+_AI_COPY_SESSION_ID = uuid.uuid4().hex
+
+def _ai_copy_clip_seq() -> int:
+    try:
+        return int(user32.GetClipboardSequenceNumber())
+    except Exception:
+        return 0
+
+def _ai_copy_clear_clipboard() -> bool:
+    for _ in range(6):
+        opened = False
+        try:
+            if user32.OpenClipboard(None):
+                opened = True
+                if user32.EmptyClipboard():
+                    return True
+        except Exception:
+            pass
+        finally:
+            if opened:
+                try:
+                    user32.CloseClipboard()
+                except Exception:
+                    pass
+        time.sleep(0.01)
+    return False
+
+def _ai_copy_force_hide() -> None:
+    global privacy_input_mode, browser_has_focus, _target_currently_shown
+    hwnd = last_browser_hwnd
+    if not hwnd or not is_window_alive(hwnd):
+        return
+    privacy_input_mode = False
+    browser_has_focus = False
+    _target_currently_shown = False
+    try:
+        set_window_opacity(hwnd, 0)
+        set_click_through(hwnd, True)
+        _set_noactivate(hwnd, True)
+    except Exception:
+        pass
+
+def _ai_copy_toggle() -> bool:
+    global ai_copy_mode, _AI_COPY_GEN
+    global _AI_COPY_SEQ_BUF, _AI_COPY_SEQ_TIMES, _AI_COPY_C_TIMES
+    if not _AI_COPY_ENABLED:
+        return False
+    ai_copy_mode = not ai_copy_mode
+    with _AI_COPY_LOCK:
+        _AI_COPY_GEN += 1
+    _AI_COPY_SEQ_BUF = []
+    _AI_COPY_SEQ_TIMES = []
+    _AI_COPY_C_TIMES = []
+    if ai_copy_mode:
+        _ai_copy_force_hide()
+    logger.info('AI copy mode %s', 'ON' if ai_copy_mode else 'OFF')
+    return ai_copy_mode
+
+def _ai_copy_pick_enabled(enabled: bool) -> None:
+    global _AI_COPY_ENABLED, ai_copy_mode, _AI_COPY_GEN
+    global _AI_COPY_SEQ_BUF, _AI_COPY_SEQ_TIMES, _AI_COPY_C_TIMES
+    _AI_COPY_ENABLED = bool(enabled)
+    ai_copy_mode = bool(enabled)
+    with _AI_COPY_LOCK:
+        _AI_COPY_GEN += 1
+    _AI_COPY_PRESSED.clear()
+    _AI_COPY_SEQ_BUF = []
+    _AI_COPY_SEQ_TIMES = []
+    _AI_COPY_C_TIMES = []
+    logger.info('AI copy mode %s at picker', 'ARMED' if enabled else 'off')
+
+def _ai_copy_note_letter(vk_code: int) -> None:
+    global _AI_COPY_SEQ_BUF, _AI_COPY_SEQ_TIMES
+    now = time.monotonic()
+    if vk_code == 65:
+        _AI_COPY_SEQ_BUF = [vk_code]
+        _AI_COPY_SEQ_TIMES = [now]
+        return
+    if vk_code == 87 and _AI_COPY_SEQ_BUF and (_AI_COPY_SEQ_BUF[0] == 65) and all((entry == 87 for entry in _AI_COPY_SEQ_BUF[1:])):
+        if now - _AI_COPY_SEQ_TIMES[-1] > 0.5:
+            _AI_COPY_SEQ_BUF = []
+            _AI_COPY_SEQ_TIMES = []
+            return
+        _AI_COPY_SEQ_BUF.append(vk_code)
+        _AI_COPY_SEQ_TIMES.append(now)
+        _AI_COPY_SEQ_TIMES[:] = [stamp for stamp in _AI_COPY_SEQ_TIMES if now - stamp <= 2.0]
+        if len(_AI_COPY_SEQ_BUF) - 1 >= 5:
+            _AI_COPY_SEQ_BUF = []
+            _AI_COPY_SEQ_TIMES = []
+            _ai_copy_toggle()
+        return
+    _AI_COPY_SEQ_BUF = []
+    _AI_COPY_SEQ_TIMES = []
+
+def _ai_copy_note_ctrl_c() -> bool:
+    global _AI_COPY_C_TIMES, _AI_COPY_SEQ_AT_START
+    now = time.monotonic()
+    _AI_COPY_C_TIMES[:] = [stamp for stamp in _AI_COPY_C_TIMES if now - stamp <= AI_COPY_TRIPLE_WINDOW]
+    if len(_AI_COPY_C_TIMES) == 0:
+        _AI_COPY_SEQ_AT_START = _ai_copy_clip_seq()
+    _AI_COPY_C_TIMES.append(now)
+    if len(_AI_COPY_C_TIMES) >= 3:
+        seq_at_start = _AI_COPY_SEQ_AT_START
+        _AI_COPY_C_TIMES = []
+        if _ai_copy_clip_seq() == seq_at_start:
+            logger.info('AI copy: no clipboard change, ignored')
+            return False
+        logger.info('AI copy: triple Ctrl+C')
+        _ai_copy_begin()
+        return True
+    return False
+
+def _ai_copy_key_event(vk_code: int, key_down: bool) -> bool:
+    if not key_down:
+        _AI_COPY_PRESSED.discard(vk_code)
+        return False
+    if vk_code in _AI_COPY_PRESSED:
+        return False
+    _AI_COPY_PRESSED.add(vk_code)
+    if not _AI_COPY_ENABLED:
+        return False
+    ctrl_held = bool(user32.GetAsyncKeyState(VK_CONTROL) & 32768)
+    if ai_copy_mode and vk_code == 67 and ctrl_held:
+        return _ai_copy_note_ctrl_c()
+    if not ctrl_held and (not user32.GetAsyncKeyState(VK_MENU) & 32768):
+        _ai_copy_note_letter(vk_code)
+    return False
+
+def _ai_copy_clean_answer(answer: str) -> str:
+    text = (answer or '').strip()
+    if text.startswith('```'):
+        lines = text.splitlines()
+        lines = lines[1:]
+        if lines and lines[-1].strip().startswith('```'):
+            lines = lines[:-1]
+        text = '\n'.join(lines).strip()
+    return text
+
+def _ai_copy_http(messages: list[dict], effort: str | None, timeout: float) -> str:
+    payload: dict = {'model': AI_COPY_MODEL, 'messages': messages}
+    if effort:
+        payload['reasoning_effort'] = effort
+    request = urllib.request.Request(AI_COPY_API_URL, data=json.dumps(payload).encode('utf-8'), headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + _tb_api_key(), 'x-opencode-session': _AI_COPY_SESSION_ID, 'User-Agent': 'Hermes/1.0'}, method='POST')
+    with urllib.request.urlopen(request, timeout=max(1.0, timeout)) as response:
+        raw = response.read().decode('utf-8', errors='replace')
+    data = json.loads(raw)
+    choices = data.get('choices') or []
+    if not choices:
+        raise RuntimeError('no choices in response')
+    content = (choices[0].get('message') or {}).get('content')
+    if isinstance(content, list):
+        content = ''.join((str(part.get('text') or '') for part in content if isinstance(part, dict)))
+    text = str(content or '').strip()
+    if not text:
+        raise RuntimeError('empty response')
+    return text
+
+def _ai_copy_short_error(exc: Exception) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return 'HTTP %s' % exc.code
+    if isinstance(exc, TimeoutError):
+        return 'timeout'
+    if isinstance(exc, urllib.error.URLError):
+        reason = getattr(exc, 'reason', None)
+        if isinstance(reason, TimeoutError):
+            return 'timeout'
+        if isinstance(reason, ConnectionRefusedError):
+            return 'connection refused'
+        winerror = getattr(reason, 'winerror', None)
+        if winerror == 10061:
+            return 'connection refused'
+        if winerror == 10060:
+            return 'timeout'
+        if winerror == 10054:
+            return 'connection lost'
+        return 'network error'
+    message = ' '.join(str(exc).split())
+    return message[:80] if message else exc.__class__.__name__
+
+def _ai_copy_request(copied_text: str, history: list[dict]) -> tuple[str, str]:
+    messages = [{'role': 'system', 'content': _AI_COPY_SYSTEM}]
+    messages.extend(history)
+    messages.append({'role': 'user', 'content': copied_text})
+    deadline = time.monotonic() + AI_COPY_TIMEOUT
+    last_error = 'unknown'
+    for effort in ('high', 'medium', None):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.5:
+            last_error = 'timeout'
+            break
+        try:
+            return (_ai_copy_clean_answer(_ai_copy_http(messages, effort, remaining)), '')
+        except urllib.error.HTTPError as exc:
+            last_error = _ai_copy_short_error(exc)
+            logger.info('AI copy request rejected (effort=%s, %s): %s', effort, last_error, exc)
+            if exc.code in (401, 403):
+                break
+            time.sleep(min(0.4, max(0.0, deadline - time.monotonic())))
+        except Exception as exc:
+            last_error = _ai_copy_short_error(exc)
+            logger.info('AI copy request failed (effort=%s): %s', effort, exc)
+            break
+    return ('', last_error)
+
+def _ai_copy_new_session() -> None:
+    global _AI_COPY_SESSION_ID
+    _AI_COPY_SESSION_ID = uuid.uuid4().hex
+
+def _ai_copy_begin() -> None:
+    global _AI_COPY_GEN
+    with _AI_COPY_LOCK:
+        _AI_COPY_GEN += 1
+        generation = _AI_COPY_GEN
+
+    def worker() -> None:
+        capture_deadline = time.monotonic() + AI_COPY_CAPTURE_WAIT
+        copied = ''
+        while time.monotonic() < capture_deadline:
+            copied = _read_clipboard_now()
+            if copied:
+                break
+            time.sleep(0.01)
+        _ai_copy_clear_clipboard()
+        cleared_seq = _ai_copy_clip_seq()
+        with _AI_COPY_LOCK:
+            if generation != _AI_COPY_GEN:
+                return
+        if not copied.strip():
+            return
+        if copied.strip() == '/new':
+            with _AI_COPY_LOCK:
+                _AI_COPY_HISTORY.clear()
+            _ai_copy_new_session()
+            logger.info('AI copy history cleared')
+            return
+        logger.info('AI copy: captured %d chars, clipboard cleared', len(copied))
+        with _AI_COPY_LOCK:
+            history_snapshot = list(_AI_COPY_HISTORY)
+        answer, error = _ai_copy_request(copied, history_snapshot)
+        with _AI_COPY_LOCK:
+            if generation != _AI_COPY_GEN:
+                return
+        if _ai_copy_clip_seq() != cleared_seq:
+            return
+        if answer:
+            if not _write_clipboard_text(answer):
+                return
+            with _AI_COPY_LOCK:
+                if generation != _AI_COPY_GEN:
+                    return
+                _AI_COPY_HISTORY.append({'role': 'user', 'content': copied})
+                _AI_COPY_HISTORY.append({'role': 'assistant', 'content': answer})
+            logger.info('AI copy answer ready (%s chars)', len(answer))
+        elif error:
+            _write_clipboard_text('ERROR: ' + error)
+            logger.info('AI copy failed: %s', error)
+    threading.Thread(target=_thread_guard(worker, 'ai_copy_worker'), daemon=True).start()
 if __name__ == '__main__':
     if '--textbox' in sys.argv:
         run_textbox_mode()
