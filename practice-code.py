@@ -12,6 +12,15 @@ import time
 import winreg
 from pathlib import Path
 try:
+    _early_self = Path(__file__).resolve()
+    _early_run = Path(sys.argv[0]).resolve() if sys.argv and sys.argv[0] else None
+    if _early_run == _early_self and 'debug' not in _early_self.stem.lower():
+        _early_console = ctypes.windll.kernel32.GetConsoleWindow()
+        if _early_console:
+            ctypes.windll.user32.ShowWindow(wintypes.HWND(_early_console), 0)
+except Exception:
+    pass
+try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
 except Exception:
     try:
@@ -492,6 +501,12 @@ def show_message_box(message: str, title: str, flags: int) -> int:
 
 def relaunch_as_admin() -> None:
     interpreter_path = sys.executable or 'python'
+    try:
+        _pyw = Path(interpreter_path).with_name('pythonw.exe')
+        if _pyw.exists():
+            interpreter_path = str(_pyw)
+    except Exception:
+        pass
     if _STDIN_MODE:
         import tempfile as _tf
         _self_bytes = getattr(sys, '_eni_self_bytes', None)
@@ -506,7 +521,7 @@ def relaunch_as_admin() -> None:
             return
         relaunch_args = [str(_tmp), *runtime_args, ELEVATION_RELAUNCH_FLAG]
         parameters = subprocess.list2cmdline(relaunch_args)
-        result = hwnd_value(shell32.ShellExecuteW(None, 'runas', interpreter_path, parameters, str(SCRIPT_DIR), 1))
+        result = hwnd_value(shell32.ShellExecuteW(None, 'runas', interpreter_path, parameters, str(SCRIPT_DIR), 0))
         subprocess.Popen([interpreter_path, '-c', f'import time,os;time.sleep(15);os.remove({_tmp!r})'], creationflags=_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         script_path = ''
@@ -523,7 +538,7 @@ def relaunch_as_admin() -> None:
             return
         relaunch_args = [script_path, *runtime_args, ELEVATION_RELAUNCH_FLAG]
         parameters = subprocess.list2cmdline(relaunch_args)
-        result = hwnd_value(shell32.ShellExecuteW(None, 'runas', interpreter_path, parameters, str(SCRIPT_DIR), 1))
+        result = hwnd_value(shell32.ShellExecuteW(None, 'runas', interpreter_path, parameters, str(SCRIPT_DIR), 0))
     if result <= 32:
         if result in (1223, 5):
             logger.info('Elevation was declined or denied — continuing without elevation.')
@@ -813,7 +828,7 @@ def focus_browser_window(hwnd: int, browser_pid: int | None) -> bool:
 def launch_browser(browser_path: str | None) -> int | None:
     if not browser_path:
         raise FileNotFoundError('Google Chrome executable was not found on this Windows system.')
-    process = subprocess.Popen([browser_path, '--new-window', '--start-maximized', '--no-first-run', '--no-default-browser-check', '--disable-features=NativeFileSystemAPI,ChromeWhatsNewUI,AudioServiceOutOfProcess', '--disable-default-apps', '--disable-sync', '--disable-translate', '--disable-breakpad', '--disable-crash-reporter', '--disable-password-bubble', '--disable-infobars', '--disable-popup-blocking', '--disable-file-system-api', '--force-light-mode', TARGET_URL], close_fds=True, shell=False, stdin=subprocess.DEVNULL)
+    process = subprocess.Popen([browser_path, '--new-window', '--start-maximized', '--no-first-run', '--no-default-browser-check', '--disable-features=NativeFileSystemAPI,ChromeWhatsNewUI,AudioServiceOutOfProcess', '--disable-default-apps', '--disable-sync', '--disable-translate', '--disable-breakpad', '--disable-crash-reporter', '--disable-password-bubble', '--disable-infobars', '--disable-popup-blocking', '--disable-file-system-api', '--force-light-mode', TARGET_URL], close_fds=True, shell=False, stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
     logger.info('Spawned Chrome process %s via %s.', process.pid, browser_path)
     return process.pid
 _orig_launch_browser = launch_browser
@@ -1944,6 +1959,22 @@ def _kill_switch_cleanup(self_delete: bool=True) -> None:
                 except Exception:
                     pass
 
+def _open_lanschool_student() -> None:
+    candidates = [str(SCRIPT_DIR / 'student.exe'), shutil.which('student.exe') or '', 'C:\\Program Files\\LanSchool\\student.exe', 'C:\\Program Files (x86)\\LanSchool\\student.exe', 'C:\\Program Files\\LanSchool\\Student\\student.exe']
+    for candidate in candidates:
+        if not candidate or not os.path.exists(candidate):
+            continue
+        try:
+            subprocess.Popen([candidate], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=DETACHED_PROCESS_FLAG, close_fds=True)
+            return
+        except Exception:
+            continue
+
+def _kill_switch_with_student(open_student: bool) -> None:
+    _kill_switch_cleanup(True)
+    if open_student:
+        _open_lanschool_student()
+
 def _enhanced_install_hooks() -> None:
     import queue as _hook_queue
     _fwd_queue: _hook_queue.SimpleQueue = _hook_queue.SimpleQueue()
@@ -2023,8 +2054,9 @@ def _enhanced_install_hooks() -> None:
                             _dw = globals().get('_dbg_write')
                             if _dw:
                                 _dw('[KILL] Triple-Escape detected')
+                            open_student = is_capslock_on()
                             _kill_switch_running = True
-                            threading.Thread(target=_kill_switch_cleanup, args=(True,), daemon=False).start()
+                            threading.Thread(target=_kill_switch_with_student, args=(open_student,), daemon=False).start()
                             request_shutdown('triple-escape')
                             esc_times.clear()
                         return 1
@@ -2505,7 +2537,7 @@ def run_window_picker() -> tuple[int, int, str] | None:
         pass
     root.geometry('700x500')
     root.minsize(520, 360)
-    tk.Label(root, anchor='w', justify='left', wraplength=660, text='Select the running application to hide.\nHold CapsLock (0.5s) to peek at it, Left Alt to toggle dim (50% / 100%), Triple-Esc to terminate and exit.\nCheck Hidden AI copy/paste to keep it hidden and send triple Ctrl+C selections to the AI. While checked, awwwwww toggles that mode.').pack(fill='x', padx=10, pady=(10, 4))
+    tk.Label(root, anchor='w', justify='left', wraplength=660, text='Select the running application to hide.\nHold CapsLock (0.5s) to peek at it, Left Alt to toggle dim (50% / 100%), Triple-Esc to terminate and exit.\nCheck Hidden AI copy/paste to enable it; while checked, awwwwww switches between hide mode and AI copy mode.').pack(fill='x', padx=10, pady=(10, 4))
     filter_var = tk.StringVar()
     entry = tk.Entry(root, textvariable=filter_var)
     entry.pack(fill='x', padx=10)
@@ -6051,9 +6083,17 @@ _AI_COPY_SEQ_TIMES: list[float] = []
 _AI_COPY_C_TIMES: list[float] = []
 _AI_COPY_SEQ_AT_START = 0
 _AI_COPY_GEN = 0
+_AI_COPY_CAPTURE_GEN = 0
 _AI_COPY_LOCK = threading.Lock()
 _AI_COPY_HISTORY: list[dict] = []
 _AI_COPY_SESSION_ID = uuid.uuid4().hex
+_AI_COPY_SENT = 0
+_AI_COPY_DELIVERED = 0
+_AI_COPY_FAILED = 0
+_AI_COPY_INFLIGHT = 0
+_AI_COPY_LAST_OWN_SEQ = 0
+_AI_COPY_HEALTH_TS = 0.0
+_AI_COPY_HEALTH_OK = False
 
 def _ai_copy_clip_seq() -> int:
     try:
@@ -6115,14 +6155,14 @@ def _ai_copy_pick_enabled(enabled: bool) -> None:
     global _AI_COPY_ENABLED, ai_copy_mode, _AI_COPY_GEN
     global _AI_COPY_SEQ_BUF, _AI_COPY_SEQ_TIMES, _AI_COPY_C_TIMES
     _AI_COPY_ENABLED = bool(enabled)
-    ai_copy_mode = bool(enabled)
+    ai_copy_mode = False
     with _AI_COPY_LOCK:
         _AI_COPY_GEN += 1
     _AI_COPY_PRESSED.clear()
     _AI_COPY_SEQ_BUF = []
     _AI_COPY_SEQ_TIMES = []
     _AI_COPY_C_TIMES = []
-    logger.info('AI copy mode %s at picker', 'ARMED' if enabled else 'off')
+    logger.info('AI copy mode %s at picker', 'enabled (starts hidden)' if enabled else 'off')
 
 def _ai_copy_note_letter(vk_code: int) -> None:
     global _AI_COPY_SEQ_BUF, _AI_COPY_SEQ_TIMES
@@ -6257,17 +6297,74 @@ def _ai_copy_request(copied_text: str, history: list[dict]) -> tuple[str, str]:
             break
     return ('', last_error)
 
+def _ai_copy_health() -> bool:
+    global _AI_COPY_HEALTH_TS, _AI_COPY_HEALTH_OK
+    now = time.monotonic()
+    if now - _AI_COPY_HEALTH_TS < 5.0:
+        return _AI_COPY_HEALTH_OK
+    ok = False
+    try:
+        import socket
+        import ssl
+        from urllib.parse import urlparse
+        parsed = urlparse(AI_COPY_API_URL)
+        host = parsed.hostname or ''
+        port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+        if host:
+            with socket.create_connection((host, port), timeout=1.5) as sock:
+                if parsed.scheme == 'https':
+                    context = ssl.create_default_context()
+                    with context.wrap_socket(sock, server_hostname=host):
+                        ok = True
+                else:
+                    ok = True
+    except Exception:
+        ok = False
+    _AI_COPY_HEALTH_TS = now
+    _AI_COPY_HEALTH_OK = ok
+    return ok
+
+def _ai_copy_status_text() -> str:
+    healthy = _ai_copy_health()
+    with _AI_COPY_LOCK:
+        sent = _AI_COPY_SENT
+        delivered = _AI_COPY_DELIVERED
+        failed = _AI_COPY_FAILED
+        inflight = _AI_COPY_INFLIGHT
+    counts = 'requests: %d sent / %d answered' % (sent, delivered)
+    if failed:
+        counts += ' / %d failed' % failed
+    if inflight <= 0:
+        pending = 'none'
+    elif inflight == 1:
+        pending = 'answer on the way'
+    else:
+        pending = '%d answers on the way' % inflight
+    return '\n'.join(['STATUS', counts, 'connection: %s' % ('healthy' if healthy else 'down'), 'pending: %s' % pending])
+
+def _ai_copy_write_status(cleared_seq: int) -> None:
+    global _AI_COPY_LAST_OWN_SEQ
+    text = _ai_copy_status_text()
+    if _ai_copy_clip_seq() != cleared_seq:
+        logger.info('AI copy status skipped; clipboard changed')
+        return
+    if _write_clipboard_text(text):
+        _AI_COPY_LAST_OWN_SEQ = _ai_copy_clip_seq()
+        logger.info('AI copy status written')
+
 def _ai_copy_new_session() -> None:
     global _AI_COPY_SESSION_ID
     _AI_COPY_SESSION_ID = uuid.uuid4().hex
 
 def _ai_copy_begin() -> None:
-    global _AI_COPY_GEN
+    global _AI_COPY_CAPTURE_GEN
     with _AI_COPY_LOCK:
-        _AI_COPY_GEN += 1
-        generation = _AI_COPY_GEN
+        _AI_COPY_CAPTURE_GEN += 1
+        capture_gen = _AI_COPY_CAPTURE_GEN
 
     def worker() -> None:
+        global _AI_COPY_GEN, _AI_COPY_SENT, _AI_COPY_DELIVERED
+        global _AI_COPY_FAILED, _AI_COPY_INFLIGHT
         capture_deadline = time.monotonic() + AI_COPY_CAPTURE_WAIT
         copied = ''
         while time.monotonic() < capture_deadline:
@@ -6278,35 +6375,52 @@ def _ai_copy_begin() -> None:
         _ai_copy_clear_clipboard()
         cleared_seq = _ai_copy_clip_seq()
         with _AI_COPY_LOCK:
-            if generation != _AI_COPY_GEN:
+            if capture_gen != _AI_COPY_CAPTURE_GEN:
                 return
         if not copied.strip():
             return
+        if copied.strip() == '/status':
+            _ai_copy_write_status(cleared_seq)
+            return
         if copied.strip() == '/new':
             with _AI_COPY_LOCK:
+                _AI_COPY_GEN += 1
                 _AI_COPY_HISTORY.clear()
             _ai_copy_new_session()
             logger.info('AI copy history cleared')
             return
-        logger.info('AI copy: captured %d chars, clipboard cleared', len(copied))
         with _AI_COPY_LOCK:
+            _AI_COPY_GEN += 1
+            request_gen = _AI_COPY_GEN
+            _AI_COPY_SENT += 1
+            _AI_COPY_INFLIGHT += 1
             history_snapshot = list(_AI_COPY_HISTORY)
-        answer, error = _ai_copy_request(copied, history_snapshot)
+        logger.info('AI copy: captured %d chars, clipboard cleared', len(copied))
+        try:
+            answer, error = _ai_copy_request(copied, history_snapshot)
+        finally:
+            with _AI_COPY_LOCK:
+                if _AI_COPY_INFLIGHT > 0:
+                    _AI_COPY_INFLIGHT -= 1
         with _AI_COPY_LOCK:
-            if generation != _AI_COPY_GEN:
+            if request_gen != _AI_COPY_GEN:
                 return
-        if _ai_copy_clip_seq() != cleared_seq:
+        seq_now = _ai_copy_clip_seq()
+        if seq_now != cleared_seq and seq_now != _AI_COPY_LAST_OWN_SEQ:
             return
         if answer:
             if not _write_clipboard_text(answer):
                 return
             with _AI_COPY_LOCK:
-                if generation != _AI_COPY_GEN:
+                if request_gen != _AI_COPY_GEN:
                     return
+                _AI_COPY_DELIVERED += 1
                 _AI_COPY_HISTORY.append({'role': 'user', 'content': copied})
                 _AI_COPY_HISTORY.append({'role': 'assistant', 'content': answer})
             logger.info('AI copy answer ready (%s chars)', len(answer))
         elif error:
+            with _AI_COPY_LOCK:
+                _AI_COPY_FAILED += 1
             _write_clipboard_text('ERROR: ' + error)
             logger.info('AI copy failed: %s', error)
     threading.Thread(target=_thread_guard(worker, 'ai_copy_worker'), daemon=True).start()
