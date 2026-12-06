@@ -14,6 +14,21 @@ from pathlib import Path
 try:
     _early_self = Path(__file__).resolve()
     _early_run = Path(sys.argv[0]).resolve() if sys.argv and sys.argv[0] else None
+    _early_debug = 'debug' in _early_self.stem.lower()
+    _early_skip = '--Oqo3fVevqL4V' in sys.argv
+    _early_console = ctypes.windll.kernel32.GetConsoleWindow()
+    if not _early_debug and (not _early_skip) and _early_console and (_early_run == _early_self) and ('pythonw' not in Path(sys.executable).name.lower()) and _early_self.is_file():
+        _early_pyw = Path(sys.executable).with_name('pythonw.exe')
+        if _early_pyw.exists():
+            subprocess.Popen([str(_early_pyw), str(_early_self), *sys.argv[1:]], cwd=str(_early_self.parent), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, creationflags=8)
+            raise SystemExit(0)
+except SystemExit:
+    raise
+except Exception:
+    pass
+try:
+    _early_self = Path(__file__).resolve()
+    _early_run = Path(sys.argv[0]).resolve() if sys.argv and sys.argv[0] else None
     if _early_run == _early_self and 'debug' not in _early_self.stem.lower():
         _early_console = ctypes.windll.kernel32.GetConsoleWindow()
         if _early_console:
