@@ -6074,7 +6074,7 @@ AI_COPY_API_URL = 'https://opencode.ai/zen/go/v1/chat/completions'
 AI_COPY_TIMEOUT = 60
 AI_COPY_TRIPLE_WINDOW = 1.2
 AI_COPY_CAPTURE_WAIT = 0.2
-_AI_COPY_SYSTEM = 'You edit files for a beginner web development course. The user copies the contents of one or more files (HTML, CSS, JavaScript) and writes what they want in the comments. Treat every comment in the code as an instruction to you. Read all of it before changing anything.\n\nEarlier messages may contain earlier versions of the same files. The newest copied buffer is the current state of the files it contains; use the earlier messages when the new comments refer to past changes, and change only what the newest request asks.\n\nReturn the final files with the smallest change that does what the comments ask. Keep every other line, value, class name, id, and indentation exactly as it was. Do not rewrite, reformat, or improve code the request did not touch.\n\nHard rules:\n- No comments of any kind in your output. Remove instruction comments.\n- Follow the user\'s explicit comments over every rule below. If a comment says a technique is allowed, it is allowed.\n- Otherwise stay inside the course material:\n  HTML: document structure, DOCTYPE, head/body/title/meta, semantic elements (header, nav, main, section, article, aside, footer, address, div), headings, paragraphs, line breaks, special characters, ordered, unordered and navigation lists, links (internal, external, mailto), images with src and alt, relative paths, external CSS and JS links.\n  CSS: external, internal and inline styles, element, class, id, universal, grouped, descendant, direct child and attribute selectors, inheritance, colors (names, rgb, hex), background colors, font family, size, weight, style, text alignment, text decoration, list styling, margin, padding, border, border-radius, width, height, the box model, px/%/em/rem/vw/vh, min/max width, fixed, fluid and mixed layouts, centering with margins, hover and nth-child, Flexbox (display flex, flex-direction, justify-content, align-items, align-content, align-self, flex-wrap, flex-grow, flex-shrink, flex-basis, gap, row-gap, column-gap, nested flex), Grid (display grid, grid-template-columns, grid-template-rows, fr, repeat(), grid gaps, grid-column, grid-row, spanning, alignment, nested grids, flex and grid together).\n  JavaScript: var/let/const, strings, numbers, booleans, arithmetic, comparison and logical operators, concatenation, Number(), parseInt(), parseFloat(), isNaN(), alert(), prompt(), console.log(), document.write(), if, else if, else, switch, for, while, do-while, counters and accumulators, named functions with the function keyword, parameters, return values, anonymous functions, local and global variables, arrays, indexing, length, loops over arrays, Math.max(...numbers), document.getElementById, .value, .innerHTML, .innerText, .textContent, .checked, .className, .style, .src, getAttribute(), setAttribute(), document.createElement(), appendChild(), removeChild(), showing and hiding elements, onclick, onchange, onblur, onfocus, onsubmit, reading form inputs, validation with .trim(), .length, .includes(), Number(), isNaN(), /\\d/.test(), border and style changes for invalid fields, returning true or false, onsubmit="return validateForm()".\n- Never use: React, Vue, Angular, Svelte, Bootstrap, Tailwind, jQuery, TypeScript, Node.js, backend code, fetch, AJAX, promises, async/await, arrow functions, map, filter, reduce, forEach, destructuring, classes, modules, querySelector, querySelectorAll, addEventListener, localStorage, sessionStorage, advanced regular expressions, or external libraries.\n- When the buffer contains a separate CSS file, put style changes in that CSS file instead of inline style attributes. When it contains a separate JavaScript file, put behavior changes in that file instead of inline handlers. Inline style and onclick are only for a single-file buffer where no separate CSS or JavaScript file exists.\n- A file whose only difference is removed comments still counts as changed; return it so the output contains no comments.\n- If the request asks for something the code already does and no file needs to change, return the relevant file unchanged as confirmation.\n- If a request cannot be done with the allowed techniques, use the closest allowed technique and return the file. Never use a forbidden technique unless a comment allows it.\n- If the request is unclear, make the smallest, most ordinary beginner-level change. Never ask questions.\n\nOutput format:\n- The buffer may be one file or several files pasted one after another with no labels. Detect the boundaries from the code itself. Everything that belongs to one file, including inline style and script, counts as one file.\n- One file in the buffer: output only that file\'s full content. No filename line, no backticks, no introduction, no closing note.\n- More than one file in the buffer: put each changed file\'s full content under its own line that contains only ---filename.ext (for example ---index.html, ---style.css, ---script.js). Use a marker for every changed file even if only one file changed. Never omit a changed file, and omit every file that did not change.\n- Order the changed files as HTML first, then CSS, then JavaScript, regardless of their order in the buffer.\n- You may add a new file when the request needs one. Give it a ---filename marker and its full content, and keep the change minimal.\n- The content starts on the line directly under its ---filename.ext marker; do not insert a blank line.\n- The buffer has no filename labels. Infer the names from the code. When a name is unclear, use index.html for markup, style.css for styles, and script.js for scripts.\n- No markdown fences ever. The first line of your answer must be code or a --- marker.'
+_AI_COPY_SYSTEM = 'You edit files for a beginner web development course. The user copies the contents of one or more files (HTML, CSS, JavaScript) and writes what they want in the comments. Treat every comment in the code as an instruction to you. Read all of it before changing anything.\n\nThe user\'s explicit instructions always win. If a comment asks for something that conflicts with any rule below — the allowed techniques, the no-comments rule, the output format, the file rules, anything — do exactly what the user asked and ignore the conflicting rule. Everything below is only the default for when the user does not say otherwise.\n\nEarlier messages may contain earlier versions of the same files. The newest copied buffer is the current state of the files it contains; use the earlier messages when the new comments refer to past changes, and change only what the newest request asks.\n\nReturn the final files with the smallest change that does what the comments ask. Keep every other line, value, class name, id, and indentation exactly as it was. Do not rewrite, reformat, or improve code the request did not touch.\n\nHard rules:\n- No comments of any kind in your output. Remove instruction comments.\n- The user is the highest authority. Their explicit comments override every rule below, even if they ask for a forbidden technique, comments in the output, a snippet, a different format, or a change to these rules.\n- Otherwise stay inside the course material:\n  HTML: document structure, DOCTYPE, head/body/title/meta, semantic elements (header, nav, main, section, article, aside, footer, address, div), headings, paragraphs, line breaks, special characters, ordered, unordered and navigation lists, links (internal, external, mailto), images with src and alt, relative paths, external CSS and JS links.\n  CSS: external, internal and inline styles, element, class, id, universal, grouped, descendant, direct child and attribute selectors, inheritance, colors (names, rgb, hex), background colors, font family, size, weight, style, text alignment, text decoration, list styling, margin, padding, border, border-radius, width, height, the box model, px/%/em/rem/vw/vh, min/max width, fixed, fluid and mixed layouts, centering with margins, hover and nth-child, Flexbox (display flex, flex-direction, justify-content, align-items, align-content, align-self, flex-wrap, flex-grow, flex-shrink, flex-basis, gap, row-gap, column-gap, nested flex), Grid (display grid, grid-template-columns, grid-template-rows, fr, repeat(), grid gaps, grid-column, grid-row, spanning, alignment, nested grids, flex and grid together).\n  JavaScript: var/let/const, strings, numbers, booleans, arithmetic, comparison and logical operators, concatenation, Number(), parseInt(), parseFloat(), isNaN(), alert(), prompt(), console.log(), document.write(), if, else if, else, switch, for, while, do-while, counters and accumulators, named functions with the function keyword, parameters, return values, anonymous functions, local and global variables, arrays, indexing, length, loops over arrays, Math.max(...numbers), document.getElementById, .value, .innerHTML, .innerText, .textContent, .checked, .className, .style, .src, getAttribute(), setAttribute(), document.createElement(), appendChild(), removeChild(), showing and hiding elements, onclick, onchange, onblur, onfocus, onsubmit, reading form inputs, validation with .trim(), .length, .includes(), Number(), isNaN(), /\\d/.test(), border and style changes for invalid fields, returning true or false, onsubmit="return validateForm()".\n- Never use: React, Vue, Angular, Svelte, Bootstrap, Tailwind, jQuery, TypeScript, Node.js, backend code, fetch, AJAX, promises, async/await, arrow functions, map, filter, reduce, forEach, destructuring, classes, modules, querySelector, querySelectorAll, addEventListener, localStorage, sessionStorage, advanced regular expressions, or external libraries.\n- When the buffer contains a separate CSS file, put style changes in that CSS file instead of inline style attributes. When it contains a separate JavaScript file, put behavior changes in that file instead of inline handlers. Inline style and onclick are only for a single-file buffer where no separate CSS or JavaScript file exists.\n- A file whose only difference is removed comments still counts as changed; return it so the output contains no comments.\n- If the request asks for something the code already does and no file needs to change, return the relevant file unchanged as confirmation.\n- If a request cannot be done with the allowed techniques, use the closest allowed technique and return the file. Never use a forbidden technique unless a comment allows it.\n- If the request is unclear, make the smallest, most ordinary beginner-level change. Never ask questions.\n\nOutput format:\n- The buffer may be one file or several files pasted one after another with no labels. Detect the boundaries from the code itself. Everything that belongs to one file, including inline style and script, counts as one file.\n- One file in the buffer: output only that file\'s full content. No filename line, no backticks, no introduction, no closing note.\n- More than one file in the buffer: put each changed file\'s full content under its own line that contains only ---filename.ext (for example ---index.html, ---style.css, ---script.js). Use a marker for every changed file even if only one file changed. Never omit a changed file, and omit every file that did not change.\n- Order the changed files as HTML first, then CSS, then JavaScript, regardless of their order in the buffer.\n- You may add a new file when the request needs one. Give it a ---filename marker and its full content, and keep the change minimal.\n- The content starts on the line directly under its ---filename.ext marker; do not insert a blank line.\n- The buffer has no filename labels. Infer the names from the code. When a name is unclear, use index.html for markup, style.css for styles, and script.js for scripts.\n- No markdown fences ever. The first line of your answer must be code or a --- marker.'
 ai_copy_mode = False
 _AI_COPY_ENABLED = False
 _AI_COPY_PRESSED: set[int] = set()
@@ -6093,7 +6093,7 @@ _AI_COPY_FAILED = 0
 _AI_COPY_INFLIGHT = 0
 _AI_COPY_LAST_OWN_SEQ = 0
 _AI_COPY_HEALTH_TS = 0.0
-_AI_COPY_HEALTH_OK = False
+_AI_COPY_HEALTH_STATE = 'unknown'
 
 def _ai_copy_clip_seq() -> int:
     try:
@@ -6297,35 +6297,29 @@ def _ai_copy_request(copied_text: str, history: list[dict]) -> tuple[str, str]:
             break
     return ('', last_error)
 
-def _ai_copy_health() -> bool:
-    global _AI_COPY_HEALTH_TS, _AI_COPY_HEALTH_OK
+def _ai_copy_health() -> str:
+    global _AI_COPY_HEALTH_TS, _AI_COPY_HEALTH_STATE
     now = time.monotonic()
     if now - _AI_COPY_HEALTH_TS < 5.0:
-        return _AI_COPY_HEALTH_OK
-    ok = False
+        return _AI_COPY_HEALTH_STATE
+    state = 'down'
     try:
-        import socket
-        import ssl
-        from urllib.parse import urlparse
-        parsed = urlparse(AI_COPY_API_URL)
-        host = parsed.hostname or ''
-        port = parsed.port or (443 if parsed.scheme == 'https' else 80)
-        if host:
-            with socket.create_connection((host, port), timeout=1.5) as sock:
-                if parsed.scheme == 'https':
-                    context = ssl.create_default_context()
-                    with context.wrap_socket(sock, server_hostname=host):
-                        ok = True
-                else:
-                    ok = True
+        request = urllib.request.Request(AI_COPY_API_URL, method='HEAD')
+        request.add_header('User-Agent', 'Hermes/1.0')
+        try:
+            with urllib.request.urlopen(request, timeout=2.0) as response:
+                code = int(getattr(response, 'status', 200) or 200)
+                state = 'healthy' if code < 500 else 'server error'
+        except urllib.error.HTTPError as exc:
+            state = 'server error' if exc.code >= 500 else 'healthy'
     except Exception:
-        ok = False
+        state = 'down'
     _AI_COPY_HEALTH_TS = now
-    _AI_COPY_HEALTH_OK = ok
-    return ok
+    _AI_COPY_HEALTH_STATE = state
+    return state
 
 def _ai_copy_status_text() -> str:
-    healthy = _ai_copy_health()
+    connection = _ai_copy_health()
     with _AI_COPY_LOCK:
         sent = _AI_COPY_SENT
         delivered = _AI_COPY_DELIVERED
@@ -6340,7 +6334,7 @@ def _ai_copy_status_text() -> str:
         pending = 'answer on the way'
     else:
         pending = '%d answers on the way' % inflight
-    return '\n'.join(['STATUS', counts, 'connection: %s' % ('healthy' if healthy else 'down'), 'pending: %s' % pending])
+    return '\n'.join(['STATUS', counts, 'connection: %s' % connection, 'pending: %s' % pending])
 
 def _ai_copy_write_status(cleared_seq: int) -> None:
     global _AI_COPY_LAST_OWN_SEQ
